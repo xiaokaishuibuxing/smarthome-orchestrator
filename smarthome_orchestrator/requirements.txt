@@ -1,0 +1,13 @@
+# 核心运行（demo + eval）只依赖标准库，以下为可选增强：
+
+# 真实多 Agent 编排（不装则自动降级到内置等价执行器）
+langgraph>=0.2.0
+langchain>=0.3.0
+
+# API 服务（可选）
+fastapi>=0.110.0
+uvicorn>=0.29.0
+
+# 接入真实大模型时按需安装其一：
+# anthropic>=0.40.0
+# openai>=1.40.0
