@@ -76,7 +76,7 @@ docker compose --profile api up
 ## 样例产出（demo 五个代表性场景）
 
 以下结构来自 `smarthome_orchestrator/demo.py`，运行 `python -m smarthome_orchestrator.demo` 可复现；
-每条输出包含：意图类型/场景、计划动作数、执行成功/失败数、编排 trace。
+每条输出包含：意图类型/场景、计划动作数、执行成功/失败数、检索命中与编排 trace。
 
 ### 1. 正常场景：观影模式（含影音顺序依赖）
 
@@ -128,7 +128,15 @@ docker compose --profile api up
   · 执行: 灯光 Worker 返回执行结果
 ```
 
-> 上表为输出结构说明；动作数、成功/失败条数以本机运行 `demo.py` 的实际输出为准。
+### 6. 检索上下文：规划召回场景/设备说明并打印命中条目
+
+```
+用户: 进入观影模式
+  · 检索命中: 若干条（来源标题、分类、相似度得分、片段）
+  · trace: understand → plan → review → dispatch
+```
+
+> 上表为输出结构说明；动作数、成功/失败与检索命中条数以本机运行 `demo.py` 的实际输出为准。
 
 ---
 
