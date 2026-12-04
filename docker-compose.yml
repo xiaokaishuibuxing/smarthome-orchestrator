@@ -1,0 +1,61 @@
+# SmartHome Orchestrator 本地 / 容器编排
+# 常用命令：
+#   docker compose up -d            # 启动可观测面板（http://127.0.0.1:8000）
+#   docker compose run --rm demo    # 跑端到端演示 demo.py
+#   docker compose run --rm eval     # 跑基线评测 run_eval.py
+#   docker compose run --rm safety   # 跑安全拦截对比 eval_safety.py
+#   docker compose --profile api up # 额外启动 HTTP 指令接口（8001）
+
+services:
+  dashboard:
+    build: .
+    container_name: smarthome-dashboard
+    ports:
+      - "8000:8000"
+    volumes:
+      # 代码热更（开发用）；生产可去掉本行，使用镜像内代码
+      - ./smarthome_orchestrator:/app/smarthome_orchestrator
+      # 运行时持久化：SQLite 库、偏好、trace
+      - smarthome-data:/home/appuser/.smarthome
+    command: >
+      uvicorn smarthome_orchestrator.observability.dashboard:app
+      --host 0.0.0.0 --port 8000
+    restart: unless-stopped
+
+  api:
+    profiles: ["api"]
+    build: .
+    container_name: smarthome-api
+    ports:
+      - "8001:8000"
+    volumes:
+      - ./smarthome_orchestrator:/app/smarthome_orchestrator
+      - smarthome-data:/home/appuser/.smarthome
+    command: >
+      uvicorn smarthome_orchestrator.api.server:app
+      --host 0.0.0.0 --port 8000
+    restart: unless-stopped
+
+  demo:
+    build: .
+    volumes:
+      - ./smarthome_orchestrator:/app/smarthome_orchestrator
+      - smarthome-data:/home/appuser/.smarthome
+    command: ["python", "-m", "smarthome_orchestrator.demo"]
+
+  eval:
+    build: .
+    volumes:
+      - ./smarthome_orchestrator:/app/smarthome_orchestrator
+      - smarthome-data:/home/appuser/.smarthome
+    command: ["python", "-m", "smarthome_orchestrator.eval.run_eval"]
+
+  safety:
+    build: .
+    volumes:
+      - ./smarthome_orchestrator:/app/smarthome_orchestrator
+      - smarthome-data:/home/appuser/.smarthome
+    command: ["python", "eval_safety.py"]
+
+volumes:
+  smarthome-data:
