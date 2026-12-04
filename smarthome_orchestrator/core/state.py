@@ -41,6 +41,7 @@ class HomeState(TypedDict, total=False):
     rejected: bool                  # 是否被安全审查拒绝
     response: str                   # 给用户的最终自然语言回复
     trace: List[str]                # 执行轨迹（可观测 / 调试用）
+    retrieval: dict                 # 规划阶段检索上下文元信息（参考用，不参与安全裁决）
 
 
 def new_state(user_input: str, confirmed: bool = False) -> HomeState:
@@ -54,4 +55,5 @@ def new_state(user_input: str, confirmed: bool = False) -> HomeState:
         confirmed=confirmed,
         response="",
         trace=[],
+        retrieval={"retrieved": 0, "context": ""},
     )
