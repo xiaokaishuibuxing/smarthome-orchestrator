@@ -6,7 +6,7 @@
 """
 from __future__ import annotations
 
-from typing import Callable, Dict, List
+from typing import Callable, Dict, List, Optional
 
 from .intent import RuleBasedIntent
 from .planner import RuleBasedPlanner
@@ -20,12 +20,13 @@ from ..devices.device_layer import build_mock_device_layer
 
 class Nodes:
     def __init__(self, registry: Dict[str, BaseWorker],
-                 intent_parser=None, planner=None, memory=None, reviewer=None):
+                 intent_parser=None, planner=None, memory=None, reviewer=None,
+                 retriever=None):
         self.registry = registry
         self.intent_parser = intent_parser or RuleBasedIntent()
         self.memory = memory
-        # 规划器接入记忆，实现个性化
-        self.planner = planner or RuleBasedPlanner(memory=memory)
+        # 规划器接入记忆与可选检索器；检索上下文只作参考，不参与高危判断
+        self.planner = planner or RuleBasedPlanner(memory=memory, retriever=retriever)
         # 安全审查 Agent
         from ..agents.safety_reviewer import SafetyReviewer
         self.reviewer = reviewer or SafetyReviewer()
@@ -48,13 +49,22 @@ class Nodes:
 
     def plan(self, state: HomeState) -> dict:
         intent = state["intent"]
-        plan = self.planner.plan(intent)
+        plan, context_meta = self.planner.plan_with_context(intent)
         high_risk = bool(intent.get("high_risk")) or RuleBasedPlanner.has_high_risk(plan)
         personalized = any(t.get("personalized") for t in plan)
         tr = state.get("trace", []) + [f"plan={len(plan)} tasks, high_risk={high_risk}"]
+        if context_meta.get("retrieved"):
+            tr.append(f"retrieved={context_meta['retrieved']}")
         if personalized:
             tr.append("personalized=True")
-        return {"plan": plan, "needs_confirm": high_risk and not state.get("confirmed", False), "trace": tr}
+        out: dict = {
+            "plan": plan,
+            "needs_confirm": high_risk and not state.get("confirmed", False),
+            "trace": tr,
+        }
+        if context_meta:
+            out["retrieval"] = context_meta
+        return out
 
     def review(self, state: HomeState) -> dict:
         """安全审查节点：独立复核计划，输出 approve/confirm/reject。"""
@@ -160,12 +170,12 @@ def _route_after_review(state: HomeState) -> str:
 
 class Orchestrator:
     def __init__(self, registry=None, intent_parser=None, planner=None,
-                 device_layer=None, memory=None, reviewer=None,
+                 device_layer=None, memory=None, reviewer=None, retriever=None,
                  audit_repo=None, history_repo=None, user_id="default"):
         device_layer = device_layer or build_mock_device_layer()
         self.registry = registry or build_registry(device_layer)
         self.nodes = Nodes(self.registry, intent_parser, planner,
-                           memory=memory, reviewer=reviewer)
+                           memory=memory, reviewer=reviewer, retriever=retriever)
         self.audit_repo = audit_repo        # 可选：审计日志仓储
         self.history_repo = history_repo      # 可选：请求历史仓储
         self.user_id = user_id
