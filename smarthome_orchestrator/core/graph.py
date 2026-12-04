@@ -286,6 +286,7 @@ class Orchestrator:
             return
         trace.verdict = state.get("review", {}).get("verdict")
         trace.scene = state.get("intent", {}).get("scene")
+        trace.retrieval = state.get("retrieval")
         status = "rejected" if state.get("rejected") else "ok"
         trace.finish(response=state.get("response", ""), status=status)
 
