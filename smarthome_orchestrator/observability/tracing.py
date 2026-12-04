@@ -7,6 +7,7 @@ OpenTelemetry 做的事，这里用零依赖的方式实现，可本地落盘、
 数据结构：
   Trace
     ├─ trace_id, user_input, started_at, total_ms, final_status
+    ├─ retrieval: {retrieved, context} 规划阶段检索上下文（可选）
     └─ spans: [ Span(node, status, duration_ms, detail), ... ]
 """
 from __future__ import annotations
@@ -53,6 +54,7 @@ class Trace:
         self.final_response: str = ""
         self.verdict: Optional[str] = None      # 安全审查结论
         self.scene: Optional[str] = None
+        self.retrieval: Optional[dict] = None  # 检索上下文元信息（可选）
         self._t0 = time.perf_counter()
         self.total_ms: float = 0.0
 
@@ -77,6 +79,7 @@ class Trace:
             "final_response": self.final_response,
             "verdict": self.verdict,
             "scene": self.scene,
+            "retrieval": self.retrieval,
             "spans": [s.to_dict() for s in self.spans],
         }
 
@@ -107,7 +110,7 @@ class TraceCollector:
         return list(reversed(self._recent[-n:]))
 
     def stats(self) -> dict:
-        """聚合统计：成功率、各节点平均耗时、安全审查分布。"""
+        """聚合统计：成功率、各节点平均耗时、安全审查分布、平均检索命中。"""
         traces = self._recent
         if not traces:
             return {"count": 0}
@@ -125,10 +128,14 @@ class TraceCollector:
             v = t.get("verdict")
             if v:
                 verdicts[v] = verdicts.get(v, 0) + 1
+        # 平均检索命中条数
+        retrieved = [int((t.get("retrieval") or {}).get("retrieved", 0)) for t in traces]
+        avg_retrieved = round(sum(retrieved) / total, 2)
         return {
             "count": total,
             "success_rate": round(ok / total * 100, 1),
             "avg_total_ms": round(sum(t["total_ms"] for t in traces) / total, 2),
+            "avg_retrieved": avg_retrieved,
             "avg_node_ms": avg_node,
             "verdict_dist": verdicts,
         }
