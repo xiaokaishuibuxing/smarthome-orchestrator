@@ -1,10 +1,16 @@
-# SmartHome Orchestrator 本地 / 容器编排
+# SmartHome Orchestrator 生产镜像编排（代码来自镜像内 COPY，不挂源码卷）
 # 常用命令：
 #   docker compose up -d            # 启动可观测面板（http://127.0.0.1:8000）
 #   docker compose run --rm demo    # 跑端到端演示 demo.py
-#   docker compose run --rm eval     # 跑基线评测 run_eval.py
-#   docker compose run --rm safety   # 跑安全拦截对比 eval_safety.py
+#   docker compose run --rm eval    # 跑基线评测 run_eval.py
+#   docker compose run --rm safety  # 跑安全拦截对比 eval_safety.py
 #   docker compose --profile api up # 额外启动 HTTP 指令接口（8001）
+#
+# 说明：
+# - 本文件为生产模式：代码以镜像内 COPY 为准，不挂载本地源码目录；改代码需重新 build。
+# - 运行时数据（SQLite 库、偏好 JSON、trace JSONL）通过命名卷持久化，不随容器销毁。
+# - 开发模式如需代码热更，可临时在对应服务下加回：
+#       - ./smarthome_orchestrator:/app/smarthome_orchestrator
 
 services:
   dashboard:
@@ -13,9 +19,6 @@ services:
     ports:
       - "8000:8000"
     volumes:
-      # 代码热更（开发用）；生产可去掉本行，使用镜像内代码
-      - ./smarthome_orchestrator:/app/smarthome_orchestrator
-      # 运行时持久化：SQLite 库、偏好、trace
       - smarthome-data:/home/appuser/.smarthome
     command: >
       uvicorn smarthome_orchestrator.observability.dashboard:app
@@ -29,7 +32,6 @@ services:
     ports:
       - "8001:8000"
     volumes:
-      - ./smarthome_orchestrator:/app/smarthome_orchestrator
       - smarthome-data:/home/appuser/.smarthome
     command: >
       uvicorn smarthome_orchestrator.api.server:app
@@ -39,21 +41,18 @@ services:
   demo:
     build: .
     volumes:
-      - ./smarthome_orchestrator:/app/smarthome_orchestrator
       - smarthome-data:/home/appuser/.smarthome
     command: ["python", "-m", "smarthome_orchestrator.demo"]
 
   eval:
     build: .
     volumes:
-      - ./smarthome_orchestrator:/app/smarthome_orchestrator
       - smarthome-data:/home/appuser/.smarthome
     command: ["python", "-m", "smarthome_orchestrator.eval.run_eval"]
 
   safety:
     build: .
     volumes:
-      - ./smarthome_orchestrator:/app/smarthome_orchestrator
       - smarthome-data:/home/appuser/.smarthome
     command: ["python", "eval_safety.py"]
 
