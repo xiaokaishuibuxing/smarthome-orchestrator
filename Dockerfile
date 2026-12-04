@@ -14,7 +14,7 @@ WORKDIR /app
 COPY smarthome_orchestrator/requirements.txt ./smarthome_orchestrator/requirements.txt
 RUN pip install -r smarthome_orchestrator/requirements.txt
 
-# 复制项目代码（本地开发可通过 compose volume 覆盖）
+# 复制项目代码；生产模式代码以镜像内 COPY 为准，compose 不挂源码卷
 COPY smarthome_orchestrator/ ./smarthome_orchestrator/
 COPY eval_safety.py test_persistence.py test_upgrades.py ./
 
