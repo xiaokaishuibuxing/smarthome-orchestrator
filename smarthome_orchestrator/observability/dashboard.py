@@ -28,11 +28,13 @@ except Exception:
 
 from ..core.graph import Orchestrator
 from ..core.memory import PreferenceMemory
+from ..core.retrieval import Retriever
 from .tracing import Trace, TraceCollector
 
 _collector = TraceCollector(persist=True)
 _memory = PreferenceMemory()
-_orc = Orchestrator(memory=_memory)
+_retriever = Retriever()
+_orc = Orchestrator(memory=_memory, retriever=_retriever)
 
 
 def run_command(text: str, confirmed: bool = False) -> dict:
@@ -82,13 +84,16 @@ _HTML = """<!DOCTYPE html>
   .span b{color:var(--text);font-weight:600}
   .arrow{color:var(--muted);font-size:12px}
   .resp{font-size:12px;color:var(--muted);margin-top:8px;padding-top:8px;border-top:1px dashed var(--line)}
+  .retrieval{margin-top:8px;padding-top:8px;border-top:1px dashed var(--line)}
+  .ret-head{font-size:11px;color:var(--blue);margin-bottom:6px;letter-spacing:.3px}
+  .ret-line{font-size:12px;color:var(--muted);padding:3px 0;line-height:1.5}
+  .ret-empty{font-size:11px;color:var(--muted)}
   .bar{height:7px;background:var(--bg);border-radius:99px;overflow:hidden;margin-top:4px}
   .bar>span{display:block;height:100%;background:var(--blue)}
   .empty{color:var(--muted);font-size:13px;text-align:center;padding:20px}
-</style></head>
-<body>
+</style></head>\n<body>
   <h1>SmartHome Orchestrator · 可观测面板</h1>
-  <div class="sub">全链路追踪：每条指令的 意图 → 规划 → 审查 → 执行，含耗时、安全裁决与聚合统计</div>
+  <div class="sub">全链路追踪：每条指令的 意图 → 规划 → 审查 → 执行，含耗时、检索上下文、安全裁决与聚合统计</div>
 
   <div class="card" style="margin-bottom:16px">
     <h2>发送指令</h2>
@@ -120,6 +125,12 @@ function badge(v,st){
   if(v==='confirm')return '<span class="badge b-warn">需确认</span>';
   return '<span class="badge b-ok">通过</span>';
 }
+function renderRetrieval(r){
+  if(!r||!r.retrieved){return '<div class="retrieval"><span class="ret-empty">无检索命中</span></div>';}
+  const lines=(r.context||'').split('\\n').filter(l=>l&&l!=='[检索上下文]');
+  return '<div class="retrieval"><div class="ret-head">检索上下文 · '+r.retrieved+' 条</div>'+
+    lines.map(l=>'<div class="ret-line">'+l.replace(/^- /,'')+'</div>').join('')+'</div>';
+}
 async function send(){
   const text=document.getElementById('inp').value.trim();if(!text)return;
   const confirmed=document.getElementById('conf').checked;
@@ -138,6 +149,7 @@ function renderStats(s){
     `<div class="stat"><span>请求总数</span><span class="v">${s.count}</span></div>`+
     `<div class="stat"><span>成功率</span><span class="v">${s.success_rate}%</span></div>`+
     `<div class="stat"><span>平均总耗时</span><span class="v">${s.avg_total_ms} ms</span></div>`+
+    `<div class="stat"><span>平均检索命中</span><span class="v">${s.avg_retrieved ?? 0}</span></div>`+
     `<div class="stat"><span>安全裁决</span><span class="v">通过 ${s.verdict_dist.approve||0} / 确认 ${s.verdict_dist.confirm||0} / 拒绝 ${s.verdict_dist.reject||0}</span></div>`;
   const mx=Math.max(...Object.values(s.avg_node_ms),0.01);
   document.getElementById('nodes').innerHTML=Object.entries(s.avg_node_ms).map(([k,v])=>
@@ -150,7 +162,7 @@ function renderTraces(ts){
     return `<div class="trace"><div class="head"><span class="q">${t.user_input}</span>
       <span>${badge(t.verdict,t.final_status)} <span style="color:var(--muted);font-size:11px">${t.total_ms}ms</span></span></div>
       <div class="spans">${spans}</div>
-      <div class="resp">${t.final_response||''}</div></div>`;
+      <div class="resp">${t.final_response||''}</div>${renderRetrieval(t.retrieval)}</div>`;
   }).join('');
 }
 refresh();
