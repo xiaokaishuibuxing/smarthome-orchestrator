@@ -179,11 +179,14 @@ smarthome_orchestrator/
 │   ├── state.py          # 全局状态定义 (TypedDict)
 │   ├── intent.py         # 意图理解
 │   ├── planner.py        # 任务规划 (规则版 + LLM 版接口)
+│   ├── retrieval.py      # 轻量 RAG 检索（词袋 TF + 余弦召回）
 │   └── graph.py          # LangGraph 编排状态图
 ├── agents/
 │   ├── base.py           # Worker Agent 基类
 │   ├── registry.py       # Agent 注册表
 │   └── workers.py        # 灯光/暖通/影音/安防 四个 Worker
+├── mcp/
+│   └── server.py         # MCP JSON-RPC stdio 工具调用示例
 ├── devices/
 │   └── device_layer.py   # 设备抽象层 + Mock 实现
 ├── eval/
@@ -220,6 +223,24 @@ smarthome_orchestrator/
 - **设备层为模拟实现**：`MockDeviceLayer` 不连接米家 / HomeKit / 华为 / Matter 真实硬件；设备抽象层接口预留，接入真实设备需自行实现适配。
 - **评测口径**：所有指标来自离线规则评测集，用于演示评估方法与分层防御效果；不等同线上真实流量表现，也不代表生产环境准确率。
 - **安全范围**：人在回路确认、安全审查、审计日志覆盖本仓库实现的动作集；未覆盖固件层、通信加密、物理安防等线下环节。
+
+## v1.4 升级：轻量 RAG 检索 + MCP 工具调用示例
+
+### RAG 检索（`core/retrieval.py`）
+- 零外部依赖：语料索引后建词袋 TF 向量，余弦相似度召回，离线可跑、结果确定；不接 embedding 模型与向量数据库。
+- 内置三类语料：设备说明、场景规则、用户偏好；`add_doc` 可追加外部手册 / FAQ，`context_block` 输出带来源标题与得分的上下文文本，供规划阶段补充参考。
+- 替换为真实 RAG 的落点：把 `_tf_vector` 换成 embedding 向量、`search` 换成向量库查询，对外签名保持不变。当前模块只检索上下文，不直接生成计划。
+
+### MCP 工具调用示例（`mcp/server.py`）
+- 标准 JSON-RPC over stdio，实现 `tools/list` 与 `tools/call`；不依赖官方 MCP SDK，纯标准库演示协议形态。
+- 工具映射到现有 Worker 域（灯光 / 暖通 / 影音 / 安防）；开锁、撤防标记为高危，本层只登记并要求回到编排层安全审查与用户确认，不直接放行。
+- 接入真实 Agent 框架时，在 `call_tool` 内把回执替换为对 Orchestrator / Worker 的实际调用。
+
+### 容器编排：生产镜像模式
+- `docker-compose.yml` 不再挂载本地源码卷，代码以镜像内 COPY 为准；运行时数据（SQLite、偏好、trace）仍通过命名卷 `smarthome-data` 持久化。
+- 开发模式如需代码热更，可临时在对应服务加回 `./smarthome_orchestrator:/app/smarthome_orchestrator` 卷。
+
+---
 
 ## License
 
