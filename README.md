@@ -38,6 +38,8 @@
 
 ## 快速开始
 
+### 本地直接运行
+
 ```bash
 # 1. 安装依赖（核心运行只需标准库，LLM 解析可选）
 pip install -r requirements.txt
@@ -49,9 +51,25 @@ python -m smarthome_orchestrator.demo
 python -m smarthome_orchestrator.eval.run_eval
 ```
 
+### Docker 运行
+
+```bash
+# 启动可观测面板：http://127.0.0.1:8000
+docker compose up -d
+
+# 其他容器化任务（一次性运行后退出）
+docker compose run --rm demo      # 端到端演示
+docker compose run --rm eval      # 基线评测
+docker compose run --rm safety    # 安全拦截对比
+
+# 可选：额外启动 HTTP 指令接口（8001）
+docker compose --profile api up
+```
+
 > 说明：为了让项目**开箱即跑、无需真实设备和 API key**，默认使用
 > `RuleBasedPlanner`（规则版规划器）和 `MockDeviceLayer`（模拟设备层）。
 > 切换到真实 LLM 只需在 `core/planner.py` 中启用 `LLMPlanner`。
+> 容器内 SQLite 库、偏好 JSON、trace JSONL 通过命名卷 `smarthome-data` 持久化。
 
 ---
 
