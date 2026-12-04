@@ -231,7 +231,7 @@ smarthome_orchestrator/
 - 零外部依赖：语料索引后建词袋 TF 向量，余弦相似度召回，离线可跑、结果确定；不接 embedding 模型与向量数据库。
 - 内置三类语料：设备说明、场景规则、用户偏好；`add_doc` 可追加外部手册 / FAQ，`context_block` 输出带来源标题与得分的上下文文本，供规划阶段补充参考。
 - 替换为真实 RAG 的落点：把 `_tf_vector` 换成 embedding 向量、`search` 换成向量库查询，对外签名保持不变。当前模块只检索上下文，不直接生成计划。
-- **接入规划器**：`RuleBasedPlanner` 可选接收 `retriever`；规划时按意图文本检索，上下文作为参考附在计划元信息上，不改变动作本身、不参与高危判断；未传 retriever 时行为与原来完全一致。
+- **接入规划器与面板**：`RuleBasedPlanner` 可选接收 `retriever`；规划时按意图文本检索，上下文作为参考附在计划元信息上，不改变动作本身、不参与高危判断；检索上下文随 trace 透传到可观测面板，在每条请求卡片展示命中条目，统计区展示平均命中数；未传 retriever 时行为与原来完全一致。
 
 ### MCP 工具调用示例（`mcp/server.py` + `mcp/demo_client.py`）
 - 标准 JSON-RPC over stdio，实现 `tools/list` 与 `tools/call`；不依赖官方 MCP SDK，纯标准库演示协议形态。
@@ -289,7 +289,7 @@ MIT — 仅供学习与作品集展示。
   uvicorn smarthome_orchestrator.observability.dashboard:app --reload
   # 打开 http://127.0.0.1:8000
   ```
-- 面板可发指令、看每条请求的全链路 span、看聚合统计。
+- 面板可发指令、看每条请求的全链路 span 与检索上下文、看聚合统计（含平均检索命中数）。
 
 ### 离线预览
 不想跑服务，也可直接双击 `observability_dashboard_preview.html`
