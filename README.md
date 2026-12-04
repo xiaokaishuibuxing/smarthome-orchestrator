@@ -186,7 +186,8 @@ smarthome_orchestrator/
 │   ├── registry.py       # Agent 注册表
 │   └── workers.py        # 灯光/暖通/影音/安防 四个 Worker
 ├── mcp/
-│   └── server.py         # MCP JSON-RPC stdio 工具调用示例
+│   ├── server.py         # MCP JSON-RPC stdio 工具调用示例
+│   └── demo_client.py    # stdio 演示客户端（tools/list + tools/call）
 ├── devices/
 │   └── device_layer.py   # 设备抽象层 + Mock 实现
 ├── eval/
@@ -230,10 +231,12 @@ smarthome_orchestrator/
 - 零外部依赖：语料索引后建词袋 TF 向量，余弦相似度召回，离线可跑、结果确定；不接 embedding 模型与向量数据库。
 - 内置三类语料：设备说明、场景规则、用户偏好；`add_doc` 可追加外部手册 / FAQ，`context_block` 输出带来源标题与得分的上下文文本，供规划阶段补充参考。
 - 替换为真实 RAG 的落点：把 `_tf_vector` 换成 embedding 向量、`search` 换成向量库查询，对外签名保持不变。当前模块只检索上下文，不直接生成计划。
+- **接入规划器**：`RuleBasedPlanner` 可选接收 `retriever`；规划时按意图文本检索，上下文作为参考附在计划元信息上，不改变动作本身、不参与高危判断；未传 retriever 时行为与原来完全一致。
 
-### MCP 工具调用示例（`mcp/server.py`）
+### MCP 工具调用示例（`mcp/server.py` + `mcp/demo_client.py`）
 - 标准 JSON-RPC over stdio，实现 `tools/list` 与 `tools/call`；不依赖官方 MCP SDK，纯标准库演示协议形态。
 - 工具映射到现有 Worker 域（灯光 / 暖通 / 影音 / 安防）；开锁、撤防标记为高危，本层只登记并要求回到编排层安全审查与用户确认，不直接放行。
+- `demo_client.py` 以子进程 stdio 方式启动 server，依次演示工具清单、普通灯光调用、高危开锁调用；运行 `python -m smarthome_orchestrator.mcp.demo_client`。
 - 接入真实 Agent 框架时，在 `call_tool` 内把回执替换为对 Orchestrator / Worker 的实际调用。
 
 ### 容器编排：生产镜像模式
