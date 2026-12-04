@@ -6,10 +6,11 @@ RuleBasedPlanner 用「场景模板 + 单设备映射」实现，离线可跑、
 设计要点：
   - 影音场景里"先开机再切信源"是有顺序依赖的，用 depends_on 表达。
   - 高危动作（开锁）单独标记，由编排图决定是否需要二次确认。
+  - 可选接入 Retriever：检索上下文作为规划参考，不改变动作本身与高危判断。
 """
 from __future__ import annotations
 
-from typing import List
+from typing import List, Optional, Tuple
 
 from .state import Task
 
@@ -100,21 +101,41 @@ class RuleBasedPlanner:
     """规则版规划器：场景走模板，单设备走映射。
 
     可选接入 memory：生成计划后，用用户偏好覆盖模板里的默认参数，
-    实现"个性化计划"。不传 memory 时行为与原来完全一致（向后兼容）。
+    实现"个性化计划"。可选接入 retriever：规划前检索相关上下文，
+    作为参考附在计划元信息上。不传 memory / retriever 时行为与原来
+    完全一致（向后兼容）。
     """
 
-    def __init__(self, memory=None):
+    def __init__(self, memory=None, retriever=None):
         self.memory = memory
+        self.retriever = retriever
 
     def plan(self, intent: dict) -> List[Task]:
+        tasks, _ = self.plan_with_context(intent)
+        return tasks
+
+    def plan_with_context(self, intent: dict) -> Tuple[List[Task], dict]:
+        """规划并附带检索上下文元信息。
+
+        返回 (tasks, context_meta)；context_meta 含命中条数与上下文文本，
+        供编排层写入 trace / 状态；不参与高危判断与动作生成。
+        """
         if intent.get("type") == "scene" and intent.get("scene") in SCENE_TEMPLATES:
             tasks = [Task(**t) for t in SCENE_TEMPLATES[intent["scene"]]]
         elif intent.get("type") == "device":
             tasks = [_default_device_task(d, intent.get("raw", "")) for d in intent.get("domains", [])]
         else:
             # unknown / needs_clarify → 空计划（编排图会转去澄清）
-            return []
-        return self._apply_preferences(tasks)
+            return [], {"retrieved": 0, "context": ""}
+
+        context_meta = {"retrieved": 0, "context": ""}
+        if self.retriever is not None:
+            query = intent.get("raw") or intent.get("scene") or ""
+            hits = self.retriever.search(query, top_k=3)
+            context_meta["retrieved"] = len(hits)
+            context_meta["context"] = self.retriever.context_block(query, top_k=3)
+
+        return self._apply_preferences(tasks), context_meta
 
     def _apply_preferences(self, tasks: List[Task]) -> List[Task]:
         """用记忆中的偏好覆盖动作参数。无 memory 时原样返回。"""
@@ -155,9 +176,9 @@ LLM_PLANNER_SYSTEM_PROMPT = """你是智能家居的任务规划器。
 
 
 class LLMPlanner:
-    def __init__(self, llm_call=None):
+    def __init__(self, llm_call=None, retriever=None):
         self._llm_call = llm_call
-        self._fallback = RuleBasedPlanner()
+        self._fallback = RuleBasedPlanner(retriever=retriever)
 
     def plan(self, intent: dict) -> List[Task]:
         if self._llm_call is None:
