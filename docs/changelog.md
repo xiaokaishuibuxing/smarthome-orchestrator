@@ -21,6 +21,28 @@
 
 ## 已发布版本（main 分支现有实现）
 
+### v1.5.1 — 编排闭环交互式动画（PATCH，前端演示）
+
+**日期口径**：对应 main 分支已落地代码；未单独打 Git Tag。结构版本 `SCHEMA_VERSION = "2"` 不变。
+
+**新增功能**
+- `observability/loop_panel.html`：纯 HTML/CSS/原生 JS 的闭环动画，节点与 `core/graph.py` 一致（understand / plan / review / confirm / dispatch / summarize）；支持播放/暂停、单步、重置、速度调节、分支切换（正常闭环 / 缺参澄清 / 高危拒绝 / 错误短路）、节点说明查看与检查点已完成节点展示。
+- `observability/dashboard.py`：新增 `GET /loop` 路由返回动画页面；主面板增加入口链接。
+
+**涉及模块**
+
+| 模块 | 改动 |
+|---|---|
+| `observability/loop_panel.html` | 新建；离线可打开，无外部 CDN 依赖 |
+| `observability/dashboard.py` | 读取面板 HTML 的 `/loop` 路由；主面板入口链接 |
+| `__init__.py`、`api/server.py` | 产品版本号对齐 `1.5.1` |
+
+**数据更新**：无数据库表或列变更；`SCHEMA_VERSION` 保持 `2`；评测集 153 条样本不变。
+
+**已知边界**
+- 动画为结构演示，未绑定实时 trace；节点状态不读取真实 span。
+- 不代表事件驱动的常驻 Agent 循环；定时/传感器触发属 v1.6.0 计划范围。
+
 ### v1.5.0 — 状态可靠性：线程标识 + 检查点恢复 + 设备目录注册表
 
 **日期口径**：对应 main 分支已落地代码；未单独打 Git Tag。结构版本 `SCHEMA_VERSION = "2"`。
