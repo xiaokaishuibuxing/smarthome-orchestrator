@@ -36,6 +36,8 @@ _memory = PreferenceMemory()
 _retriever = Retriever()
 _orc = Orchestrator(memory=_memory, retriever=_retriever)
 
+_LOOP_PANEL = os.path.join(os.path.dirname(__file__), "loop_panel.html")
+
 
 def run_command(text: str, confirmed: bool = False) -> dict:
     tr = Trace(text)
@@ -94,6 +96,7 @@ _HTML = """<!DOCTYPE html>
 </style></head>\n<body>
   <h1>SmartHome Orchestrator · 可观测面板</h1>
   <div class="sub">全链路追踪：每条指令的 意图 → 规划 → 审查 → 执行，含耗时、检索上下文、安全裁决与聚合统计</div>
+  <div style="margin:10px 0 4px"><a href="/loop" style="font-size:13px;color:var(--accent);text-decoration:none">查看编排闭环（Loop）动画 →</a></div>
 
   <div class="card" style="margin-bottom:16px">
     <h2>发送指令</h2>
@@ -180,6 +183,14 @@ if _HAS_FASTAPI:
     @app.get("/", response_class=HTMLResponse)
     def index():
         return _HTML
+
+    @app.get("/loop", response_class=HTMLResponse)
+    def loop_panel():
+        try:
+            with open(_LOOP_PANEL, encoding="utf-8") as f:
+                return HTMLResponse(f.read())
+        except OSError:
+            return HTMLResponse("<h1>loop_panel.html 缺失</h1>", status_code=500)
 
     @app.post("/api/run")
     def api_run(cmd: "Cmd"):
