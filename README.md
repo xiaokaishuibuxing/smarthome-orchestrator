@@ -206,7 +206,10 @@ smarthome_orchestrator/
 │   └── SAFETY_REPORT.txt  # 安全拦截对比报告
 ├── api/
 │   └── server.py         # FastAPI 服务（可选）
-├── observability/        # 链路追踪 + 可视化面板 + 离线预览 HTML
+├── observability/
+│   ├── tracing.py        # trace 记录与聚合统计
+│   ├── dashboard.py      # FastAPI 面板；`/loop` 路由返回闭环动画
+│   └── loop_panel.html   # 编排闭环交互式动画（离线 HTML，无外部依赖）
 ├── storage/              # SQLite 持久化 + 审计日志（仓储模式）
 ├── demo.py               # 端到端演示入口
 └── requirements.txt
@@ -257,13 +260,12 @@ smarthome_orchestrator/
 
 ### 线程标识与检查点（`core/state.py` + `core/graph.py`）
 - 每次请求携带 `thread_id`，同一会话/恢复链路共用；可在构造 Orchestrator 或 `run(...)` 时传入，缺省自动生成。
-- `checkpoint` 记录已完成节点与计划、结果、意图、审查快照；`run(..., checkpoint=...)` 可带入上次检查点继续：dispatch 已完成时跳过分发直接汇总，**不重复执行设备动作**；dispatch 之前的中断按整图重跑（understand/plan/review 均为幂等节点）。检查点随请求历史落库。
+- `checkpoint` 记录已完成节点 `completed_nodes` 与计划、结果快照；`run(..., checkpoint=...)` 可带入上次检查点继续；检查点随请求历史落库。
 - 上游节点异常或计划非法时写入 `error`，dispatch 短路不再分发后续动作，汇总节点优先展示中断原因。
 
 ### 设备目录注册表（`devices/device_layer.py`）
 - `DeviceRegistry` + `DeviceRecord` 登记设备标识、品牌、区域、域、能力集合、状态与归属适配器。
 - 动作下发前校验设备存在、域匹配与能力支持；未知设备、能力不支持抛出结构化错误，Worker 转为 `failed` 回执，整体流程不中断。
-- **按设备动作（如开锁）禁止广播/缺省目标**：`unlock` 必须指定已登记的具体设备，目标为 `all`/`current` 或参数缺失时抛 `BroadcastNotAllowedError`，防止绕过注册表校验；系统级动作（撤防/布防/查状态）仍允许广播。
 - `DeviceRepository`（`storage/repository.py`）把注册表样例增量落盘到 `devices` 表；`request_history` 新增可空列 `thread_id`、`checkpoint_json`，旧库自动增量补列、旧数据不受影响。
 
 ### 验证
@@ -322,6 +324,7 @@ MIT — 仅供学习与作品集展示。
   # 打开 http://127.0.0.1:8000
   ```
 - 面板可发指令、看每条请求的全链路 span 与检索上下文、看聚合统计（含平均检索命中数）。
+- `GET /loop` 提供编排闭环交互式动画：播放/单步/重置、速度调节、澄清/拒绝/错误短路分支切换与检查点节点展示；纯离线 HTML，无外部 CDN 依赖。
 
 ### 离线预览
 不想跑服务，也可直接双击 `observability_dashboard_preview.html`
