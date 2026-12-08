@@ -26,6 +26,14 @@ class CapabilityNotSupportedError(Exception):
     """设备存在但不支持该动作（能力不匹配）。"""
 
 
+class BroadcastNotAllowedError(Exception):
+    """按设备动作不允许使用广播/缺省目标（v1.5.0 安全修复）。
+
+    开锁这类必须落到具体登记设备的动作，若目标为 all/current 或参数缺失，
+    一律拒绝，防止绕过注册表的存在性与能力校验。
+    """
+
+
 @dataclass
 class DeviceRecord:
     """注册表中的一条设备目录记录。
@@ -152,6 +160,14 @@ MOCK_DEVICE_SPECS: List[DeviceRecord] = [
 # 区域广播类标识：不对应单台设备，跳过注册表单设备校验。
 BROADCAST_TARGETS: Set[str] = {"all", "current"}
 
+# 必须落到具体登记设备的动作：广播或缺省目标一律拒绝（v1.5.0 安全修复）。
+DEVICE_BOUND_ACTIONS = {("security", "unlock")}
+
+# 系统级动作：语义上作用于整个安防系统（如整体撤防/布防/查状态），
+# 允许广播目标，不强制单设备登记。
+SYSTEM_LEVEL_ACTIONS = {("security", "disarm"), ("security", "arm"),
+                        ("security", "status")}
+
 
 class DeviceAbstractionLayer:
     """设备抽象层：根据设备归属路由到对应生态适配器，并经注册表校验。"""
@@ -169,8 +185,14 @@ class DeviceAbstractionLayer:
         return self.routing.get(target, self._default_eco)
 
     def call(self, domain: str, target: str, action: str, params: dict) -> dict:
-        # 广播标识不做单设备目录校验；单设备先过注册表存在性与能力校验。
-        if target not in BROADCAST_TARGETS:
+        # 按设备动作（如开锁）不允许广播/缺省目标，防止绕过注册表校验；
+        # 其余广播标识跳过单设备目录校验；单设备先过注册表存在性与能力校验。
+        if target in BROADCAST_TARGETS:
+            if (domain, action) in DEVICE_BOUND_ACTIONS:
+                raise BroadcastNotAllowedError(
+                    f"动作 {action} 必须指定已登记的具体设备，"
+                    f"不允许广播目标 {target}")
+        else:
             self.registry.resolve(target, domain, action)
         eco = self.resolve_ecosystem(target)
         adapter = self.adapters[eco]

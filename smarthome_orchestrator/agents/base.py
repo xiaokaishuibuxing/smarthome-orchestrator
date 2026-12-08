@@ -12,6 +12,7 @@ from ..devices.device_layer import (
     DeviceNotFoundError,
     DeviceOfflineError,
     CapabilityNotSupportedError,
+    BroadcastNotAllowedError,
 )
 
 
@@ -42,7 +43,8 @@ class BaseWorker:
                 status="ok",
                 detail=str(detail),
             )
-        except (DeviceOfflineError, DeviceNotFoundError, CapabilityNotSupportedError) as e:
+        except (DeviceOfflineError, DeviceNotFoundError, CapabilityNotSupportedError,
+                BroadcastNotAllowedError) as e:
             # 优雅降级：不抛出，转为 failed，整体流程继续
             return TaskResult(
                 task_id=task.get("task_id", ""),
