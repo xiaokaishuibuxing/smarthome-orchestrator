@@ -51,7 +51,7 @@
 | `devices` 表（新建） | `device_id / brand / room / category / capabilities(JSON) / state_json / adapter / updated_at`；主键 `(device_id, category)` |
 | `request_history` | 新增可空列 `thread_id`、`checkpoint_json`；旧行两列为空，不删除旧列或旧数据 |
 | `schema_meta` 表 | 记录结构版本 `2`；迁移只做增量建表/加列 |
-| 评测集 | 153 条样本不变；`meta.version` → `1.5` |
+| 评测集 | 153 条样本不变（normal 75 / boundary 45 / adversarial 33）；本版本未改动 `meta.version`，保持 `1.4` |
 
 **已知边界**
 - 注册表默认为内存 Mock 目录；`devices` 表为可选落盘，未做设备在线状态实时同步。
@@ -121,7 +121,7 @@
 
 **新增功能**
 - `observability/tracing.py`：每次请求生成一条 trace，记录各节点耗时、状态、输入输出摘要；聚合成功率、节点平均耗时、安全裁决分布。
-- `observability/dashboard.py`：自带网页的 FastAPI 服务；可发指令、查看 span 链路、检索上下文与聚合统计。
+- `observability/dashboard.py`：自带网页 FastAPI 服务；可发指令、查看 span 链路、检索上下文与聚合统计。
 - 离线预览 HTML 内置示例数据，用于作品集截图。
 
 **涉及模块**
