@@ -3,9 +3,15 @@
 优先使用 LangGraph（若已安装）；否则降级到一个等价的轻量执行器，
 保证项目在任何环境都能 `python -m smarthome_orchestrator.demo` 跑通。
 两条路径的节点函数完全一致，业务逻辑只写一遍。
+
+v1.5.0 新增：
+- thread_id：请求线程标识，同一会话/同一恢复链路共用。
+- checkpoint：节点边界检查点，记录已完成节点与计划/结果快照，供中断后恢复。
+- error 短路：上游节点异常或计划非法时记录 error，不再分发后续动作。
 """
 from __future__ import annotations
 
+import uuid
 from typing import Callable, Dict, List, Optional
 
 from .intent import RuleBasedIntent
@@ -87,11 +93,16 @@ class Nodes:
         return {"trace": state.get("trace", []) + ["awaiting_confirm"]}
 
     def dispatch(self, state: HomeState) -> dict:
-        """按依赖顺序执行。无依赖的可并行，这里用拓扑序顺序执行以保持确定性。"""
+        """按依赖顺序执行。无依赖的可并行，这里用拓扑序顺序执行以保持确定性。
+
+        上游已记录 error（计划非法/节点异常）时短路：不再分发后续动作。
+        """
+        if state.get("error"):
+            return {"results": [],
+                    "trace": state.get("trace", []) + ["dispatch=skipped:upstream_error"]}
         plan = state.get("plan", [])
         ordered = _topo_sort(plan)
         results: List[TaskResult] = []
-        done = set()
         for task in ordered:
             worker = self.registry.get(task.get("domain"))
             if worker is None:
@@ -101,7 +112,6 @@ class Nodes:
                 continue
             res = worker.execute(task)
             results.append(res)
-            done.add(task.get("task_id"))
         return {"results": results,
                 "trace": state.get("trace", []) + [f"dispatched={len(results)}"]}
 
@@ -112,8 +122,12 @@ class Nodes:
         intent = state.get("intent", {})
         review = state.get("review", {})
 
+        # 上游错误短路：优先告知系统侧原因，不展示残缺计划
+        if state.get("error"):
+            err = state["error"]
+            resp = f"⚠️ 流程在 {err.get('stage', '?')} 阶段中断：{err.get('reason', '未知错误')}，未执行后续动作。"
         # 安全审查拒绝：最高优先级，明确告知原因
-        if state.get("rejected"):
+        elif state.get("rejected"):
             resp = "⚠️ " + review.get("reason", "出于安全考虑，该操作已被拒绝。")
         elif intent.get("needs_clarify"):
             resp = "我不太确定你想做什么，可以说得具体一点吗？比如\u201c我要看电影\u201d或\u201c把客厅灯调暗\u201d。"
@@ -161,7 +175,7 @@ def _topo_sort(plan: List[dict]) -> List[dict]:
 
 def _route_after_review(state: HomeState) -> str:
     """审查后路由：拒绝→直接汇总；需确认→确认；否则→执行。"""
-    if state.get("rejected"):
+    if state.get("rejected") or state.get("error"):
         return "summarize"
     return "confirm" if state.get("needs_confirm") else "dispatch"
 
@@ -171,7 +185,8 @@ def _route_after_review(state: HomeState) -> str:
 class Orchestrator:
     def __init__(self, registry=None, intent_parser=None, planner=None,
                  device_layer=None, memory=None, reviewer=None, retriever=None,
-                 audit_repo=None, history_repo=None, user_id="default"):
+                 audit_repo=None, history_repo=None, user_id="default",
+                 thread_id: Optional[str] = None):
         device_layer = device_layer or build_mock_device_layer()
         self.registry = registry or build_registry(device_layer)
         self.nodes = Nodes(self.registry, intent_parser, planner,
@@ -179,6 +194,7 @@ class Orchestrator:
         self.audit_repo = audit_repo        # 可选：审计日志仓储
         self.history_repo = history_repo      # 可选：请求历史仓储
         self.user_id = user_id
+        self.thread_id = thread_id or uuid.uuid4().hex[:12]
         self._app = self._try_build_langgraph()
 
     def _try_build_langgraph(self):
@@ -204,21 +220,48 @@ class Orchestrator:
         g.add_edge("summarize", END)
         return g.compile()
 
-    def run(self, user_input: str, confirmed: bool = False, trace=None) -> HomeState:
-        """执行一次请求。可选传入 trace 以收集全链路轨迹。"""
-        state = new_state(user_input, confirmed=confirmed)
+    @staticmethod
+    def _checkpoint(state: HomeState, node: str) -> None:
+        """记录节点边界检查点：已完成节点 + 计划/结果快照。"""
+        cp = dict(state.get("checkpoint") or {})
+        completed = list(cp.get("completed_nodes", []))
+        if node not in completed:
+            completed.append(node)
+        cp["completed_nodes"] = completed
+        cp["plan"] = state.get("plan", [])
+        cp["results"] = state.get("results", [])
+        state["checkpoint"] = cp
+
+    def run(self, user_input: str, confirmed: bool = False, trace=None,
+            thread_id: Optional[str] = None, checkpoint: Optional[dict] = None) -> HomeState:
+        """执行一次请求。
+
+        thread_id 缺省时复用 Orchestrator 初始化时的标识；checkpoint 可传入
+        上次保存的检查点，从中断节点继续。可选传入 trace 以收集全链路轨迹。
+        """
+        state = new_state(user_input, confirmed=confirmed,
+                          thread_id=thread_id or self.thread_id)
+        if checkpoint:
+            state["checkpoint"] = checkpoint
         if self._app is not None:
             # LangGraph 路径：整体计时（节点级细分由 fallback 路径展示）
-            if trace is not None:
-                sp = trace.span("graph")
+            try:
+                if trace is not None:
+                    sp = trace.span("graph")
+                    out = self._app.invoke(state)
+                    sp.end("ok", f"{len(out.get('plan', []))} tasks")
+                    self._fill_trace(trace, out)
+                    self._persist(out, trace)
+                    self._checkpoint(out, "summarize")
+                    return out
                 out = self._app.invoke(state)
-                sp.end("ok", f"{len(out.get('plan', []))} tasks")
-                self._fill_trace(trace, out)
-                self._persist(out, trace)
+                self._persist(out, None)
+                self._checkpoint(out, "summarize")
                 return out
-            out = self._app.invoke(state)
-            self._persist(out, None)
-            return out
+            except Exception as exc:
+                state["error"] = {"stage": "graph", "reason": str(exc)}
+                self._persist(state, trace)
+                return state
         out = self._run_fallback(state, trace=trace)
         self._persist(out, trace)
         return out
@@ -243,10 +286,14 @@ class Orchestrator:
                     executed=executed,
                     reason=review.get("reason", ""),
                 )
-        # 历史：有 trace 才写（trace 里有完整链路）
+        # 历史：有 trace 才写（trace 里有完整链路）；持久化 thread_id 与检查点
         if self.history_repo is not None and trace is not None:
             try:
-                self.history_repo.save(trace.to_dict(), user_id=self.user_id)
+                self.history_repo.save(
+                    trace.to_dict(), user_id=self.user_id,
+                    thread_id=state.get("thread_id"),
+                    checkpoint=state.get("checkpoint"),
+                )
             except Exception:
                 pass
 
@@ -254,19 +301,30 @@ class Orchestrator:
         """无 LangGraph 时的等价执行：手动按图走一遍（含审查节点）。
 
         若传入 trace，则为每个节点记录一个 span（节点级可观测）。
+        节点异常写入 error 并短路，不再执行后续节点。
         """
-        def step(node_name, fn):
-            if trace is None:
-                state.update(fn(state)); return
-            sp = trace.span(node_name)
-            state.update(fn(state))
-            sp.end("ok", _node_detail(node_name, state))
+        def step(node_name, fn, allow_after_error: bool = False):
+            if state.get("error") and not allow_after_error:
+                return
+            try:
+                if trace is None:
+                    state.update(fn(state))
+                else:
+                    sp = trace.span(node_name)
+                    state.update(fn(state))
+                    sp.end("ok", _node_detail(node_name, state))
+            except Exception as exc:
+                state["error"] = {"stage": node_name, "reason": str(exc)}
+                if trace is not None:
+                    trace.spans[-1].end("error", str(exc))
+                return
+            self._checkpoint(state, node_name)
 
         step("understand", self.nodes.understand)
         step("plan", self.nodes.plan)
         step("review", self.nodes.review)
-        if state.get("rejected"):
-            step("summarize", self.nodes.summarize)
+        if state.get("rejected") or state.get("error"):
+            step("summarize", self.nodes.summarize, allow_after_error=True)
             self._fill_trace(trace, state)
             return state
         if state.get("needs_confirm"):
@@ -287,7 +345,7 @@ class Orchestrator:
         trace.verdict = state.get("review", {}).get("verdict")
         trace.scene = state.get("intent", {}).get("scene")
         trace.retrieval = state.get("retrieval")
-        status = "rejected" if state.get("rejected") else "ok"
+        status = "rejected" if state.get("rejected") else ("error" if state.get("error") else "ok")
         trace.finish(response=state.get("response", ""), status=status)
 
     @property
