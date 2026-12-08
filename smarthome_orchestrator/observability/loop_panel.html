@@ -24,7 +24,24 @@
          color:var(--text);border:1px solid var(--line)}
   label.speed{color:var(--muted);font-size:12px;display:flex;align-items:center;gap:8px}
   input[type=range]{accent-color:var(--accent)}
-  .chain{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:10px 0}
+  .chain{margin:10px 0;display:flex;flex-direction:column;gap:10px}
+  .flow-row{display:flex;align-items:center;gap:14px}
+  .flow-row .node{flex:1}
+  .arrow{flex:0 0 26px;text-align:center;color:var(--line);font-size:22px;line-height:1;
+         transition:color .25s,opacity .25s,transform .25s}
+  .arrow.on{color:var(--ok)}
+  .arrow.active{color:var(--accent);animation:arrowPulse 1s ease-in-out infinite}
+  .arrow.down{flex-basis:100%;margin:0;text-align:center}
+  @keyframes arrowPulse{50%{opacity:.35;transform:scale(1.18)}}
+  .loopback{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:12px;justify-content:center}
+  .loopback .line{flex:1;max-width:340px;border-top:1px dashed var(--line);position:relative;
+                  overflow:hidden;transition:border-color .25s}
+  .loopback .line::after{content:"";position:absolute;inset:0;
+    background:linear-gradient(90deg,transparent,var(--accent),transparent);
+    background-size:48px 100%;animation:flowDash 1.2s linear infinite;opacity:0}
+  .loopback.active .line::after{opacity:1}
+  .loopback.on .line{border-color:var(--ok)}
+  @keyframes flowDash{from{background-position:0 0}to{background-position:48px 0}}
   .node{background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:14px;
         cursor:pointer;transition:border-color .2s,background .2s,transform .15s;position:relative}
   .node:hover{border-color:var(--accent)}
@@ -57,7 +74,7 @@
   .feedback svg{vertical-align:middle;margin:0 6px}
   .legend{display:flex;flex-wrap:wrap;gap:14px;font-size:12px;color:var(--muted);margin-top:8px}
   .legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px}
-  @media (max-width:760px){.chain{grid-template-columns:1fr}.detail{grid-template-columns:1fr}}
+  @media (max-width:760px){.flow-row{flex-wrap:wrap}.flow-row .node{flex:1 1 100%}.arrow{flex-basis:100%;transform:rotate(90deg)}.arrow.down{transform:none}.detail{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
@@ -80,7 +97,12 @@
       <button id="resume" class="ghost">从检查点恢复</button>
     </div>
     <div class="status" id="status"></div>
-    <div class="chain" id="chain"></div>
+    <div class="chain" id="chain">
+      <div class="flow-row" id="row0"></div>
+      <div class="arrow down" id="edge2" data-e="2">⌄</div>
+      <div class="flow-row" id="row1"></div>
+      <div class="loopback" id="loopback"><span class="line"></span><span>汇总回执回流到理解节点 ↺</span><span class="line"></span></div>
+    </div>
     <div class="feedback">
       <svg width="22" height="12" viewBox="0 0 22 12"><path d="M1 6h18m0 0-4-4m4 4-4 4" stroke="#9aa1ad" fill="none" stroke-width="1.5"/></svg>
       汇总回执写入历史与审计，下一条请求由此回流到「理解」节点
@@ -140,30 +162,51 @@ const BRANCH_END = {
   error:    {node:"dispatch",   branch:"b-error"}
 };
 
-const chain = document.getElementById("chain");
+const row0 = document.getElementById("row0");
+const row1 = document.getElementById("row1");
 const statusEl = document.getElementById("status");
 const descEl = document.getElementById("desc");
 const chipsEl = document.getElementById("chips");
 const modeEl = document.getElementById("mode");
 let idx = -1;          // 当前节点下标；-1 表示尚未开始
 let timer = null;
+let replayTimer = null;
 let finished = false;
 
+function nodeHtml(n, i){
+  const state = i < idx ? "done" : (i === idx ? "active" : "");
+  const tag = i < idx ? "已完成" : (i === idx ? "进行中" : "待执行");
+  return `<div class="node ${state}" data-i="${i}">
+    <div class="name">${n.zh}</div>
+    <div class="code">${n.code}</div>
+    <span class="tag">${tag}</span>
+  </div>`;
+}
+function arrowHtml(k){ return `<div class="arrow" data-e="${k}">›</div>`; }
+
+function applyEdges(){
+  document.querySelectorAll(".arrow[data-e]").forEach(a=>{
+    const k = Number(a.dataset.e);
+    let cls = "arrow" + (k === 2 ? " down" : "");
+    if(idx > k || (finished && idx >= k)) cls += " on";
+    else if(idx === k) cls += " active";
+    a.className = cls;
+  });
+  document.getElementById("loopback").className =
+    "loopback" + (finished && modeEl.value === "normal" ? " on active" : "");
+}
+
 function render(){
-  chain.innerHTML = NODES.map((n,i)=>{
-    const state = i < idx ? "done" : (i === idx ? "active" : "");
-    const tag = i < idx ? "已完成" : (i === idx ? "进行中" : "待执行");
-    return `<div class="node ${state}" data-i="${i}">
-      <div class="name">${n.zh}</div>
-      <div class="code">${n.code}</div>
-      <span class="tag">${tag}</span>
-    </div>`;
-  }).join("");
-  [...chain.children].forEach(el=>{
-    el.onclick = ()=>showDesc(Number(el.dataset.i));
+  row0.innerHTML = nodeHtml(NODES[0],0)+arrowHtml(0)+nodeHtml(NODES[1],1)+arrowHtml(1)+nodeHtml(NODES[2],2);
+  row1.innerHTML = nodeHtml(NODES[3],3)+arrowHtml(3)+nodeHtml(NODES[4],4)+arrowHtml(4)+nodeHtml(NODES[5],5);
+  [row0,row1].forEach(row=>{
+    [...row.children].forEach(el=>{
+      if(el.classList.contains("node")) el.onclick = ()=>showDesc(Number(el.dataset.i));
+    });
   });
   chipsEl.innerHTML = NODES.map((n,i)=>
     `<span class="chip ${i < idx || (finished && i===idx) ? "on" : ""}">${n.code}</span>`).join("");
+  applyEdges();
   // 分支卡片显隐
   Object.keys(BRANCH_END).forEach(k=>document.getElementById(BRANCH_END[k].branch||"b-clarify").classList.remove("show"));
   const b = BRANCH_END[modeEl.value].branch;
@@ -190,28 +233,38 @@ function updateStatus(){
 
 function stop(){ if(timer){clearInterval(timer);timer=null;} document.getElementById("play").textContent="播放"; }
 
+function clearReplay(){ if(replayTimer){clearTimeout(replayTimer);replayTimer=null;} }
+
 function step(){
   if(finished) return;
   const end = BRANCH_END[modeEl.value];
   if(idx === -1){ idx = 0; }
   else{
     const endIdx = NODES.findIndex(n=>n.id===end.node);
-    if(idx >= endIdx){ finished = true; stop(); render(); return; }
-    idx += 1;
+    if(idx >= endIdx){ finished = true; }
+    else{ idx += 1; }
   }
   if(NODES[idx].id === end.node) finished = true;
   render();
-  if(finished) stop();
+  if(finished){
+    stop();
+    if(modeEl.value === "normal"){
+      replayTimer = setTimeout(()=>{ reset(); startPlay(); }, 1600);
+    }
+  }
 }
 
-document.getElementById("play").onclick = ()=>{
+function startPlay(){
+  clearReplay();
   if(timer){ stop(); return; }
-  if(finished){ reset(); }
+  if(finished) reset();
   document.getElementById("play").textContent="暂停";
   timer = setInterval(step, Number(document.getElementById("speed").value));
-};
-document.getElementById("step").onclick = ()=>{ stop(); step(); };
-document.getElementById("reset").onclick = ()=>{ stop(); idx=-1; finished=false; render(); };
+}
+
+document.getElementById("play").onclick = startPlay;
+document.getElementById("step").onclick = ()=>{ clearReplay(); stop(); step(); };
+document.getElementById("reset").onclick = ()=>{ clearReplay(); stop(); idx=-1; finished=false; render(); };
 document.getElementById("resume").onclick = ()=>{
   // 模拟检查点恢复：从已完成节点的下一个位置继续，已完成节点保留勾选状态
   stop();
@@ -220,9 +273,10 @@ document.getElementById("resume").onclick = ()=>{
   render();
   statusEl.innerHTML = `检查点恢复：已完成节点保留，从 <b>${NODES[idx].zh}</b> 之后继续。`;
 };
-modeEl.onchange = ()=>{ stop(); reset(); };
+modeEl.onchange = ()=>{ clearReplay(); stop(); reset(); };
 
 render();
+setTimeout(startPlay, 300);
 </script>
 </body>
 </html>
