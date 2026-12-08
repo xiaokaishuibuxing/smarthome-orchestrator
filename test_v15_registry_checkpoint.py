@@ -160,6 +160,56 @@ db3.close()
 os.remove(legacy_path)
 
 print("\n" + "=" * 64)
+print("6. 安全修复：按设备动作禁止广播/缺省目标")
+print("=" * 64)
+from smarthome_orchestrator.devices.device_layer import BroadcastNotAllowedError
+from smarthome_orchestrator.agents.workers import SecurityAgent
+
+sec_layer = build_mock_device_layer()
+try:
+    sec_layer.call("security", "all", "unlock", {})
+    check("开锁广播目标被拒绝", False)
+except BroadcastNotAllowedError:
+    check("开锁广播目标被拒绝", True)
+
+# Worker 层：缺省目标（params 为空 → all）转为 failed 回执，不抛异常
+sec_worker = SecurityAgent(sec_layer)
+res = sec_worker.execute(Task(task_id="t1", domain="security", action="unlock", params={}))
+check("开锁缺省目标转 failed 回执", res.get("status") == "failed", res.get("reason", ""))
+
+# 系统级动作（撤防/布防）仍允许广播，回家场景不受影响
+res2 = sec_worker.execute(Task(task_id="t2", domain="security", action="disarm", params={}))
+check("系统级撤防仍可广播执行", res2.get("status") == "ok")
+
+print("\n" + "=" * 64)
+print("7. 检查点恢复：dispatch 完成后恢复不重复执行动作")
+print("=" * 64)
+resume_layer = build_mock_device_layer()
+_orig_call = resume_layer.call
+resume_layer.calls = 0
+
+
+def _counting_call(*args, **kwargs):
+    resume_layer.calls += 1
+    return _orig_call(*args, **kwargs)
+
+
+resume_layer.call = _counting_call
+orc4 = Orchestrator(device_layer=resume_layer, thread_id="thread-resume-001")
+state4 = orc4.run("我要看电影")
+calls_full = resume_layer.calls
+check("完整执行后设备层调用次数 > 0", calls_full > 0, f"calls={calls_full}")
+
+# 模拟 dispatch 完成后、summarize 前中断：从检查点去掉 summarize
+cp4 = dict(state4.get("checkpoint", {}))
+cp4["completed_nodes"] = [n for n in cp4.get("completed_nodes", []) if n != "summarize"]
+state5 = orc4.run("我要看电影", checkpoint=cp4)
+check("恢复路径不重复执行设备动作", resume_layer.calls == calls_full,
+      f"calls={resume_layer.calls} (期望 {calls_full})")
+check("恢复后结果与检查点一致", len(state5.get("results", [])) == len(cp4.get("results", [])))
+check("恢复 trace 标记 resumed", "resumed_from_checkpoint" in state5.get("trace", []))
+
+print("\n" + "=" * 64)
 if FAILURES:
     print(f"测试未通过：{len(FAILURES)} 项 — {', '.join(FAILURES)}")
     raise SystemExit(1)

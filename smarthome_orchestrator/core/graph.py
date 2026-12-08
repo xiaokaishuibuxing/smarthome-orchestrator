@@ -222,7 +222,7 @@ class Orchestrator:
 
     @staticmethod
     def _checkpoint(state: HomeState, node: str) -> None:
-        """记录节点边界检查点：已完成节点 + 计划/结果快照。"""
+        """记录节点边界检查点：已完成节点 + 计划/结果/意图/审查快照。"""
         cp = dict(state.get("checkpoint") or {})
         completed = list(cp.get("completed_nodes", []))
         if node not in completed:
@@ -230,7 +230,33 @@ class Orchestrator:
         cp["completed_nodes"] = completed
         cp["plan"] = state.get("plan", [])
         cp["results"] = state.get("results", [])
+        cp["intent"] = state.get("intent", {})
+        cp["review"] = state.get("review", {})
         state["checkpoint"] = cp
+
+    def _try_resume(self, state: HomeState, trace=None) -> bool:
+        """检查点恢复（v1.5.0 修复：恢复不再重复执行动作）。
+
+        当检查点显示 dispatch 已完成（无论 summarize 是否完成）时，
+        从检查点还原计划/结果/意图/审查，跳过已执行的分发，直接汇总。
+        返回 True 表示已按恢复路径处理，run 不再重跑整张图。
+        dispatch 之前的中断仍按整图重跑——understand/plan/review 均为
+        幂等节点，不会重复下发设备动作。
+        """
+        cp = state.get("checkpoint") or {}
+        completed = set(cp.get("completed_nodes", []))
+        if "dispatch" not in completed:
+            return False
+        state["plan"] = list(cp.get("plan", []))
+        state["results"] = list(cp.get("results", []))
+        state["intent"] = dict(cp.get("intent", {}))
+        state["review"] = dict(cp.get("review", {}))
+        state["trace"] = state.get("trace", []) + ["resumed_from_checkpoint"]
+        out = self.nodes.summarize(state)
+        state.update(out)
+        self._checkpoint(state, "summarize")
+        self._fill_trace(trace, state)
+        return True
 
     def run(self, user_input: str, confirmed: bool = False, trace=None,
             thread_id: Optional[str] = None, checkpoint: Optional[dict] = None) -> HomeState:
@@ -243,6 +269,10 @@ class Orchestrator:
                           thread_id=thread_id or self.thread_id)
         if checkpoint:
             state["checkpoint"] = checkpoint
+            # 恢复路径：dispatch 已完成时直接汇总，不重跑整图、不重复执行动作
+            if self._try_resume(state, trace):
+                self._persist(state, trace)
+                return state
         if self._app is not None:
             # LangGraph 路径：整体计时（节点级细分由 fallback 路径展示）
             try:
