@@ -195,9 +195,9 @@ smarthome_orchestrator/
 │   └── workers.py        # 灯光/暖通/影音/安防 四个 Worker
 ├── mcp/
 │   ├── server.py         # MCP JSON-RPC stdio 工具调用示例
-│   └── demo_client.py    # stdio 演示客户端（tools/list + tools/call）
+│   └── demo_client.py     # stdio 演示客户端（tools/list + tools/call）
 ├── devices/
-│   └── device_layer.py   # 设备抽象层 + Mock 实现
+│   └── device_layer.py   # 设备抽象层 + 注册表 + Mock 实现
 ├── eval/
 │   ├── eval_set.json     # 153 条评测集
 │   ├── metrics.py        # 评估指标实现
@@ -250,6 +250,29 @@ smarthome_orchestrator/
 ### 容器编排：生产镜像模式
 - `docker-compose.yml` 不再挂载本地源码卷，代码以镜像内 COPY 为准；运行时数据（SQLite、偏好、trace）仍通过命名卷 `smarthome-data` 持久化。
 - 开发模式如需代码热更，可临时在对应服务加回 `./smarthome_orchestrator:/app/smarthome_orchestrator` 卷。
+
+---
+
+## v1.5 升级：线程标识 + 检查点恢复 + 设备目录注册表
+
+### 线程标识与检查点（`core/state.py` + `core/graph.py`）
+- 每次请求携带 `thread_id`，同一会话/恢复链路共用；可在构造 Orchestrator 或 `run(...)` 时传入，缺省自动生成。
+- `checkpoint` 记录已完成节点 `completed_nodes` 与计划、结果快照；`run(..., checkpoint=...)` 可带入上次检查点继续；检查点随请求历史落库。
+- 上游节点异常或计划非法时写入 `error`，dispatch 短路不再分发后续动作，汇总节点优先展示中断原因。
+
+### 设备目录注册表（`devices/device_layer.py`）
+- `DeviceRegistry` + `DeviceRecord` 登记设备标识、品牌、区域、域、能力集合、状态与归属适配器。
+- 动作下发前校验设备存在、域匹配与能力支持；未知设备、能力不支持抛出结构化错误，Worker 转为 `failed` 回执，整体流程不中断。
+- `DeviceRepository`（`storage/repository.py`）把注册表样例增量落盘到 `devices` 表；`request_history` 新增可空列 `thread_id`、`checkpoint_json`，旧库自动增量补列、旧数据不受影响。
+
+### 验证
+```bash
+python test_v15_registry_checkpoint.py   # 注册表校验、检查点恢复、错误短路、旧库迁移
+python test_persistence.py               # 偏好/审计持久化与重启存活
+python test_upgrades.py                  # 记忆个性化 + 安全审查三种走向
+```
+
+> 注册表默认为内存 Mock 目录；检查点为请求级快照，未接入外部检查点存储；不代表真实硬件接入或实时状态同步。
 
 ---
 
