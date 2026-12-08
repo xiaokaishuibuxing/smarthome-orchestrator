@@ -21,7 +21,7 @@ _orc = Orchestrator()
 
 
 if FastAPI is not None:
-    app = FastAPI(title="SmartHome Orchestrator", version="1.5.1")
+    app = FastAPI(title="SmartHome Orchestrator", version="1.5.2")
 
     class Command(BaseModel):
         text: str
