@@ -121,7 +121,7 @@
 
 **新增功能**
 - `observability/tracing.py`：每次请求生成一条 trace，记录各节点耗时、状态、输入输出摘要；聚合成功率、节点平均耗时、安全裁决分布。
-- `observability/dashboard.py`：自带网页 FastAPI 服务；可发指令、查看 span 链路、检索上下文与聚合统计。
+- `observability/dashboard.py`：自带网页的 FastAPI 服务；可发指令、查看 span 链路、检索上下文与聚合统计。
 - 离线预览 HTML 内置示例数据，用于作品集截图。
 
 **涉及模块**
