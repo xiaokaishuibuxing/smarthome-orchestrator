@@ -21,6 +21,43 @@
 
 ## 已发布版本（main 分支现有实现）
 
+### v1.5.0 — 状态可靠性：线程标识 + 检查点恢复 + 设备目录注册表
+
+**日期口径**：对应 main 分支已落地代码；未单独打 Git Tag。结构版本 `SCHEMA_VERSION = "2"`。
+
+**新增功能**
+- `thread_id`：每次请求携带线程标识，同一会话/同一恢复链路共用；可在 `Orchestrator` 初始化或 `run(...)` 传入，缺省时自动生成。
+- 节点边界检查点 `checkpoint`：记录已完成节点 `completed_nodes` 与计划、结果快照；`run(..., checkpoint=...)` 可带入上次检查点恢复；检查点随请求历史落库。
+- 设备注册表 `DeviceRegistry` + `DeviceRecord`：登记 `device_id / brand / room / category / capabilities / state / adapter`；动作下发前校验设备存在、域匹配与能力支持；未知设备、能力不支持返回结构化错误，由 Worker 转为 `failed` 回执，不中断整体流程。
+- 错误短路路由：上游节点异常或计划非法时写入 `error`，dispatch 不再分发后续动作，汇总节点优先展示中断原因。
+- 设备目录仓储 `DeviceRepository`：把注册表样例增量落盘到 `devices` 表；查询接口与内存注册表一致。
+
+**涉及模块**
+
+| 模块 | 改动 |
+|---|---|
+| `core/state.py` | `HomeState` 增加 `thread_id`、`checkpoint`、`error` 字段；`new_state` 接收 `thread_id` |
+| `core/graph.py` | 线程标识透传、检查点记录、恢复入口、上游错误短路与历史持久化字段 |
+| `devices/device_layer.py` | `DeviceRecord`、`DeviceRegistry`、存在性/能力校验、`DeviceNotFoundError` / `CapabilityNotSupportedError` |
+| `agents/base.py` | 捕获注册表错误并转为 `failed` 回执；离线/未知设备/能力不支持统一降级 |
+| `storage/database.py` | 新建 `devices` 表；`request_history` 增加可空列 `thread_id`、`checkpoint_json`；旧库增量补列迁移 |
+| `storage/repository.py` | `HistoryRepository.save` 携带线程标识与检查点；新增 `DeviceRepository` |
+| `test_v15_registry_checkpoint.py` | 注册表校验、检查点恢复、错误短路、旧库迁移与历史可读测试 |
+
+**数据更新**
+
+| 数据对象 | 变更 |
+|---|---|
+| `devices` 表（新建） | `device_id / brand / room / category / capabilities(JSON) / state_json / adapter / updated_at`；主键 `(device_id, category)` |
+| `request_history` | 新增可空列 `thread_id`、`checkpoint_json`；旧行两列为空，不删除旧列或旧数据 |
+| `schema_meta` 表 | 记录结构版本 `2`；迁移只做增量建表/加列 |
+| 评测集 | 153 条样本不变；`meta.version` → `1.5` |
+
+**已知边界**
+- 注册表默认为内存 Mock 目录；`devices` 表为可选落盘，未做设备在线状态实时同步。
+- 检查点为请求级内存快照，经历史仓储持久化；未接入外部检查点存储或 LangGraph 原生 checkpoint。
+- 不代表真实品牌硬件接入、事件总线或多用户权限隔离。
+
 ### v1.4.0 — 轻量 RAG 检索 + MCP 工具调用示例
 
 **日期口径**：对应 main 分支已落地代码；未单独打 Git Tag。
@@ -84,7 +121,7 @@
 
 **新增功能**
 - `observability/tracing.py`：每次请求生成一条 trace，记录各节点耗时、状态、输入输出摘要；聚合成功率、节点平均耗时、安全裁决分布。
-- `observability/dashboard.py`：自带网页的 FastAPI 服务；可发指令、查看 span 链路、检索上下文与聚合统计。
+- `observability/dashboard.py`：自带网页 FastAPI 服务；可发指令、查看 span 链路、检索上下文与聚合统计。
 - 离线预览 HTML 内置示例数据，用于作品集截图。
 
 **涉及模块**
@@ -117,32 +154,6 @@
 ---
 
 ## 计划版本（尚未实现，以代码、测试与运行结果为准）
-
-### v1.5.0 — 状态可靠性与设备目录（MINOR，P1）
-
-**计划功能**
-- 请求线程标识 `thread_id` 与节点边界检查点；中断后从上次成功节点恢复。
-- 设备注册表：`device_id / brand / room / category / capabilities / state / actions / adapter`；动作下发前校验设备存在与能力支持。
-- 错误短路路由：计划非法、审查拒绝、设备离线时不再分发后续动作。
-
-**计划涉及模块**
-
-| 模块 | 改动 |
-|---|---|
-| `core/state.py` | HomeState 增加 `thread_id`、`checkpoint`、`error` 字段 |
-| `core/graph.py` | 上游错误检查、确认节点暂停与检查点恢复入口 |
-| `devices/device_layer.py` | `DeviceRecord` 结构、注册表、能力校验与结构化错误回执 |
-| `storage/database.py` | 新建 `devices` 表；`schema_meta` 记录结构版本 |
-| `eval/` | 未知设备、能力不支持、离线、检查点恢复、错误短路样本 |
-
-**计划数据更新**
-
-| 数据对象 | 变更 |
-|---|---|
-| `devices` 表（新建） | `device_id PK / brand / room / category / capabilities JSON / state JSON / actions JSON / adapter / updated_at` |
-| `schema_meta` 表 | `schema_version / applied_at / notes`；启动时比对 `SCHEMA_VERSION` |
-| `request_history` | 计划增加可空列 `thread_id`、`checkpoint_json`（向后兼容，旧行为空） |
-| 评测集 | `meta.version` → `1.5`；新样本编号接续现有序号，分类仍归入 normal / boundary / adversarial |
 
 ### v1.6.0 — 事件规则自动化与 Adapter 接口细化（MINOR，P1）
 
