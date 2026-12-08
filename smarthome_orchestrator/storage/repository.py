@@ -48,7 +48,7 @@ class PreferenceRepository:
         out: Dict[str, Dict[str, Any]] = {}
         for r in rows:
             try:
-                out.setdefault(r["domain"], {})[r["pref_key"]] = json.loads(r["pref_value"])
+                out.setdefault(r["domain", {})[r["pref_key"]] = json.loads(r["pref_value"])
             except Exception:
                 pass
         return out
@@ -92,14 +92,17 @@ class HistoryRepository:
     def __init__(self, db: Database):
         self.db = db
 
-    def save(self, trace: dict, user_id: str = "default") -> None:
+    def save(self, trace: dict, user_id: str = "default",
+             thread_id: Optional[str] = None, checkpoint: Optional[dict] = None) -> None:
         self.db.execute(
             """INSERT OR REPLACE INTO request_history
-               (trace_id, user_id, ts, user_input, scene, verdict, final_status, total_ms, spans_json)
-               VALUES (?,?,?,?,?,?,?,?,?)""",
+               (trace_id, user_id, ts, user_input, scene, verdict, final_status, total_ms,
+                spans_json, thread_id, checkpoint_json)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
             (trace["trace_id"], user_id, trace["started_at"], trace["user_input"],
              trace.get("scene"), trace.get("verdict"), trace["final_status"],
-             trace["total_ms"], json.dumps(trace["spans"], ensure_ascii=False)),
+             trace["total_ms"], json.dumps(trace["spans"], ensure_ascii=False),
+             thread_id, json.dumps(checkpoint, ensure_ascii=False) if checkpoint else None),
         )
 
     def recent(self, user_id: Optional[str] = None, n: int = 50) -> List[dict]:
@@ -117,5 +120,51 @@ class HistoryRepository:
                 d["spans"] = json.loads(d.pop("spans_json"))
             except Exception:
                 d["spans"] = []
+            try:
+                d["checkpoint"] = json.loads(d.pop("checkpoint_json")) if d.get("checkpoint_json") else None
+            except Exception:
+                d["checkpoint"] = None
+            out.append(d)
+        return out
+
+
+class DeviceRepository:
+    """设备目录仓储（v1.5.0）：把注册表样例持久化到 devices 表。
+
+    演示阶段内存目录为默认来源；本仓储提供落盘与回溯能力，切换真实
+    设备目录时查询接口保持不变。
+    """
+
+    def __init__(self, db: Database):
+        self.db = db
+
+    def upsert(self, record: dict) -> None:
+        self.db.execute(
+            """INSERT INTO devices
+               (device_id, brand, room, category, capabilities, state_json, adapter, updated_at)
+               VALUES (?,?,?,?,?,?,?,?)
+               ON CONFLICT(device_id, category)
+               DO UPDATE SET brand=excluded.brand, room=excluded.room,
+                             capabilities=excluded.capabilities, state_json=excluded.state_json,
+                             adapter=excluded.adapter, updated_at=excluded.updated_at""",
+            (record["device_id"], record["brand"], record["room"], record["category"],
+             json.dumps(record["capabilities"], ensure_ascii=False),
+             json.dumps(record.get("state", {}), ensure_ascii=False),
+             record["adapter"], time.time()),
+        )
+
+    def list_all(self) -> List[dict]:
+        rows = self.db.query("SELECT * FROM devices ORDER BY category, device_id")
+        out = []
+        for r in rows:
+            d = dict(r)
+            try:
+                d["capabilities"] = json.loads(d.pop("capabilities"))
+            except Exception:
+                d["capabilities"] = []
+            try:
+                d["state"] = json.loads(d.pop("state_json")) if d.get("state_json") else {}
+            except Exception:
+                d["state"] = {}
             out.append(d)
         return out
