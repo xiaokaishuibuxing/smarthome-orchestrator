@@ -9,15 +9,23 @@
   preferences      用户偏好（替代原 JSON 文件）
   audit_log        审计日志（高危操作留痕，append-only 只增不改，合规关键）
   request_history  请求历史（替代内存 trace，可长期回溯）
+
+另含 schema_meta 表：记录数据库结构版本，启动时与 SCHEMA_VERSION 比对；
+迁移只做增量建表 / 加列，不删除旧列或旧数据。
 """
 from __future__ import annotations
 
 import os
 import sqlite3
 import threading
+import time
 from typing import Optional
 
 DEFAULT_DB_PATH = os.path.expanduser("~/.smarthome/smarthome.db")
+
+# 数据库结构版本：表结构发生变更时递增；只新增可空列、不破坏旧行时视为兼容变更。
+# 该版本独立于产品 __version__，不与之混用。
+SCHEMA_VERSION = "1"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS preferences (
@@ -56,6 +64,12 @@ CREATE TABLE IF NOT EXISTS request_history (
 );
 
 CREATE INDEX IF NOT EXISTS idx_hist_user_ts ON request_history (user_id, ts);
+
+CREATE TABLE IF NOT EXISTS schema_meta (
+    schema_version TEXT PRIMARY KEY,
+    applied_at     REAL NOT NULL,
+    notes          TEXT
+);
 """
 
 
@@ -90,7 +104,20 @@ class Database:
 
     def _init(self) -> None:
         self.conn.executescript(SCHEMA)
+        self._record_schema_version()
         self.conn.commit()
+
+    def _record_schema_version(self) -> None:
+        """记录当前 schema 版本；已存在相同版本时不重复写入。"""
+        existing = self.conn.execute(
+            "SELECT schema_version FROM schema_meta WHERE schema_version = ?",
+            (SCHEMA_VERSION,),
+        ).fetchone()
+        if existing is None:
+            self.conn.execute(
+                "INSERT INTO schema_meta (schema_version, applied_at, notes) VALUES (?, ?, ?)",
+                (SCHEMA_VERSION, time.time(), "initial schema: preferences, audit_log, request_history"),
+            )
 
     def execute(self, sql: str, params: tuple = ()):
         cur = self.conn.execute(sql, params)
