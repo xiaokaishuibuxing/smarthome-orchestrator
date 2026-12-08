@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SmartHome Orchestrator · 编排闭环动画</title>
+<style>
+  :root{
+    --bg:#0f1115;--card:#1a1d24;--card2:#232732;--line:#2c313c;
+    --text:#e6e8ec;--muted:#9aa1ad;--accent:#48b89a;
+    --ok:#3fb27f;--warn:#e0a33e;--rej:#e2574c;--blue:#5b9bd5;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;
+       background:var(--bg);color:var(--text);padding:24px;max-width:1100px;margin:0 auto}
+  h1{font-size:20px;font-weight:600;margin-bottom:4px}
+  .sub{color:var(--muted);font-size:13px;margin-bottom:20px;line-height:1.6}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:16px}
+  .controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:14px}
+  button{font-family:inherit;font-size:14px;border-radius:8px;border:1px solid var(--line);
+         padding:9px 14px;background:var(--accent);color:#04150f;font-weight:600;cursor:pointer}
+  button.ghost{background:var(--card2);color:var(--text);border:1px solid var(--line)}
+  select{font-family:inherit;font-size:13px;border-radius:8px;padding:9px 10px;background:var(--card2);
+         color:var(--text);border:1px solid var(--line)}
+  label.speed{color:var(--muted);font-size:12px;display:flex;align-items:center;gap:8px}
+  input[type=range]{accent-color:var(--accent)}
+  .chain{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:10px 0}
+  .node{background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:14px;
+        cursor:pointer;transition:border-color .2s,background .2s,transform .15s;position:relative}
+  .node:hover{border-color:var(--accent)}
+  .node.active{border-color:var(--accent);background:#1d2b27;transform:translateY(-2px)}
+  .node.done{border-color:var(--ok)}
+  .node .name{font-size:15px;font-weight:600;margin-bottom:2px}
+  .node .code{font-size:11px;color:var(--blue);font-family:ui-monospace,Menlo,monospace;margin-bottom:8px}
+  .node .tag{display:inline-block;font-size:11px;color:var(--muted);border:1px solid var(--line);
+             border-radius:99px;padding:2px 8px}
+  .node.done .tag{color:var(--ok);border-color:var(--ok)}
+  .branch{display:none;margin-top:12px;border:1px dashed var(--line);border-radius:10px;padding:12px}
+  .branch.show{display:block}
+  .branch.warn{border-color:var(--warn);color:var(--warn)}
+  .branch.rej{border-color:var(--rej);color:var(--rej)}
+  .branch.info{border-color:var(--blue);color:var(--blue)}
+  .branch h3{font-size:13px;margin-bottom:6px}
+  .branch p{font-size:12px;color:var(--muted);line-height:1.6}
+  .detail{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  .detail h2{font-size:13px;color:var(--muted);font-weight:500;margin-bottom:10px;
+              text-transform:uppercase;letter-spacing:.5px}
+  .desc{font-size:13px;line-height:1.7;color:var(--text)}
+  .desc .module{margin-top:10px;font-size:12px;color:var(--blue);font-family:ui-monospace,Menlo,monospace}
+  .chips{display:flex;flex-wrap:wrap;gap:6px}
+  .chip{font-size:11px;padding:5px 10px;background:var(--card2);border:1px solid var(--line);
+        border-radius:99px;color:var(--muted)}
+  .chip.on{color:var(--ok);border-color:var(--ok)}
+  .status{font-size:13px;color:var(--muted);line-height:1.7;min-height:38px}
+  .status b{color:var(--text)}
+  .feedback{margin-top:6px;text-align:center;color:var(--muted);font-size:12px}
+  .feedback svg{vertical-align:middle;margin:0 6px}
+  .legend{display:flex;flex-wrap:wrap;gap:14px;font-size:12px;color:var(--muted);margin-top:8px}
+  .legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px}
+  @media (max-width:760px){.chain{grid-template-columns:1fr}.detail{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+  <h1>SmartHome Orchestrator · 编排闭环（Loop）动画</h1>
+  <div class="sub">对应请求内的同步编排链路：理解 → 规划 → 安全审查 → 确认闸门 → 分发执行 → 汇总回流。
+  本面板为结构演示，未绑定实时 trace；节点名称与仓库 <code>core/graph.py</code> 保持一致。</div>
+
+  <div class="card">
+    <div class="controls">
+      <button id="play">播放</button>
+      <button id="step" class="ghost">单步</button>
+      <button id="reset" class="ghost">重置</button>
+      <select id="mode">
+        <option value="normal">正常闭环</option>
+        <option value="clarify">缺参澄清分支</option>
+        <option value="reject">高危审查拒绝分支</option>
+        <option value="error">上游错误短路分支</option>
+      </select>
+      <label class="speed">速度 <input type="range" id="speed" min="400" max="2000" step="100" value="1000"></label>
+      <button id="resume" class="ghost">从检查点恢复</button>
+    </div>
+    <div class="status" id="status"></div>
+    <div class="chain" id="chain"></div>
+    <div class="feedback">
+      <svg width="22" height="12" viewBox="0 0 22 12"><path d="M1 6h18m0 0-4-4m4 4-4 4" stroke="#9aa1ad" fill="none" stroke-width="1.5"/></svg>
+      汇总回执写入历史与审计，下一条请求由此回流到「理解」节点
+    </div>
+
+    <div class="branch info" id="b-clarify">
+      <h3>澄清分支 · clarify</h3>
+      <p>缺少城市、时段或目标设备等必要参数时，先反问补齐参数，不进入规划与执行；参数齐全后回到理解节点继续。</p>
+    </div>
+    <div class="branch rej" id="b-reject">
+      <h3>拒绝分支 · reject</h3>
+      <p>动作维度、意图维度或频率维度命中高危/越权规则，审查裁决拒绝，动作不进入分发执行。</p>
+    </div>
+    <div class="branch warn" id="b-error">
+      <h3>错误短路 · error</h3>
+      <p>上游节点异常或计划非法时写入 <code>error</code>，后续动作不再分发；汇总节点优先展示中断原因，回执降级为 failed。</p>
+    </div>
+  </div>
+
+  <div class="card detail">
+    <div>
+      <h2>节点说明</h2>
+      <div class="desc" id="desc">点击上方节点查看对应模块与职责。</div>
+    </div>
+    <div>
+      <h2>检查点（checkpoint）已完成节点</h2>
+      <div class="chips" id="chips"></div>
+      <div class="legend" style="margin-top:12px">
+        <span><i style="background:var(--accent)"></i>当前节点</span>
+        <span><i style="background:var(--ok)"></i>已完成（写入检查点）</span>
+        <span><i style="background:var(--line)"></i>未执行</span>
+      </div>
+    </div>
+  </div>
+
+<script>
+const NODES = [
+  {id:"understand", zh:"理解", code:"understand", module:"core/graph.py · understand",
+   desc:"解析用户意图、场景、目标设备与关键参数；参数缺失时进入澄清分支，不调用执行动作。"},
+  {id:"plan", zh:"规划", code:"plan", module:"core/graph.py · plan",
+   desc:"生成动作序列与依赖顺序；RAG 检索上下文仅作规划参考，不生成计划、不参与高危判断。"},
+  {id:"review", zh:"安全审查", code:"review", module:"core/graph.py · review",
+   desc:"从动作、意图、频率三个维度审查，输出 approve / confirm / reject；高危意图在此拦截。"},
+  {id:"confirm", zh:"确认闸门", code:"confirm", module:"core/graph.py · confirm_gate",
+   desc:"高危动作需用户显式确认；未确认不进入分发，确认后才交由执行通道。"},
+  {id:"dispatch", zh:"分发执行", code:"dispatch", module:"core/graph.py · dispatch；devices/device_layer.py",
+   desc:"Worker 按动作分发；下发前经设备注册表校验设备存在性与能力，离线、未知设备或能力不支持返回结构化错误。"},
+  {id:"summarize", zh:"汇总回流", code:"summarize", module:"core/graph.py · summarize",
+   desc:"汇总各动作回执，写入请求历史与审计日志；检查点随历史落库，可在恢复时跳过已完成节点。"}
+];
+
+// 各分支在哪个节点结束、激活哪张分支卡片
+const BRANCH_END = {
+  normal:   {node:"summarize", branch:null},
+  clarify:  {node:"understand", branch:"b-clarify"},
+  reject:   {node:"review",     branch:"b-reject"},
+  error:    {node:"dispatch",   branch:"b-error"}
+};
+
+const chain = document.getElementById("chain");
+const statusEl = document.getElementById("status");
+const descEl = document.getElementById("desc");
+const chipsEl = document.getElementById("chips");
+const modeEl = document.getElementById("mode");
+let idx = -1;          // 当前节点下标；-1 表示尚未开始
+let timer = null;
+let finished = false;
+
+function render(){
+  chain.innerHTML = NODES.map((n,i)=>{
+    const state = i < idx ? "done" : (i === idx ? "active" : "");
+    const tag = i < idx ? "已完成" : (i === idx ? "进行中" : "待执行");
+    return `<div class="node ${state}" data-i="${i}">
+      <div class="name">${n.zh}</div>
+      <div class="code">${n.code}</div>
+      <span class="tag">${tag}</span>
+    </div>`;
+  }).join("");
+  [...chain.children].forEach(el=>{
+    el.onclick = ()=>showDesc(Number(el.dataset.i));
+  });
+  chipsEl.innerHTML = NODES.map((n,i)=>
+    `<span class="chip ${i < idx || (finished && i===idx) ? "on" : ""}">${n.code}</span>`).join("");
+  // 分支卡片显隐
+  Object.keys(BRANCH_END).forEach(k=>document.getElementById(BRANCH_END[k].branch||"b-clarify").classList.remove("show"));
+  const b = BRANCH_END[modeEl.value].branch;
+  if(b && finished) document.getElementById(b).classList.add("show");
+  updateStatus();
+}
+
+function showDesc(i){
+  const n = NODES[i];
+  descEl.innerHTML = `${n.desc}<div class="module">${n.module}</div>`;
+}
+
+function updateStatus(){
+  if(idx < 0){ statusEl.innerHTML = "点击「播放」或「单步」开始演示闭环链路。"; return; }
+  const n = NODES[idx];
+  if(finished){
+    const b = BRANCH_END[modeEl.value];
+    statusEl.innerHTML = `链路结束于 <b>${n.zh}</b>（${n.code}）。` +
+      (b.branch ? " 已激活对应分支卡片。" : " 回执回流，等待下一条请求。");
+  }else{
+    statusEl.innerHTML = `当前节点：<b>${n.zh}</b>（${n.code}）— ${n.desc}`;
+  }
+}
+
+function stop(){ if(timer){clearInterval(timer);timer=null;} document.getElementById("play").textContent="播放"; }
+
+function step(){
+  if(finished) return;
+  const end = BRANCH_END[modeEl.value];
+  if(idx === -1){ idx = 0; }
+  else{
+    const endIdx = NODES.findIndex(n=>n.id===end.node);
+    if(idx >= endIdx){ finished = true; stop(); render(); return; }
+    idx += 1;
+  }
+  if(NODES[idx].id === end.node) finished = true;
+  render();
+  if(finished) stop();
+}
+
+document.getElementById("play").onclick = ()=>{
+  if(timer){ stop(); return; }
+  if(finished){ reset(); }
+  document.getElementById("play").textContent="暂停";
+  timer = setInterval(step, Number(document.getElementById("speed").value));
+};
+document.getElementById("step").onclick = ()=>{ stop(); step(); };
+document.getElementById("reset").onclick = ()=>{ stop(); idx=-1; finished=false; render(); };
+document.getElementById("resume").onclick = ()=>{
+  // 模拟检查点恢复：从已完成节点的下一个位置继续，已完成节点保留勾选状态
+  stop();
+  if(idx < 0){ statusEl.innerHTML = "先执行至少一步，产生已完成节点后再恢复。"; return; }
+  finished = false;
+  render();
+  statusEl.innerHTML = `检查点恢复：已完成节点保留，从 <b>${NODES[idx].zh}</b> 之后继续。`;
+};
+modeEl.onchange = ()=>{ stop(); reset(); };
+
+render();
+</script>
+</body>
+</html>
