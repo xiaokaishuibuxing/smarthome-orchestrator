@@ -48,7 +48,7 @@ class PreferenceRepository:
         out: Dict[str, Dict[str, Any]] = {}
         for r in rows:
             try:
-                out.setdefault(r["domain", {})[r["pref_key"]] = json.loads(r["pref_value"])
+                out.setdefault(r["domain"], {})[r["pref_key"]] = json.loads(r["pref_value"])
             except Exception:
                 pass
         return out
