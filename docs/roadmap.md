@@ -2,12 +2,13 @@
 
 路线图按“先接口与测试、再真实接入”的顺序排列。每项是否完成，以仓库中的代码、测试和运行结果为准；不在文档中预设性能指标或准确率承诺。
 
-## 1. 设备目录与能力注册
+## 1. 设备目录与能力注册（v1.5.0 已落地）
 
-- [ ] 新增设备注册表：`device_id / brand / room / category / capabilities / state / actions`。
-- [ ] 为现有 Mock Adapter 补充设备目录样例，保持默认演示无需真实硬件。
-- [ ] Planner 或执行层在动作下发前检查目标设备是否支持对应能力。
-- [ ] 补充单元测试：未知设备、能力不支持、区域缺失、设备离线。
+- [x] 新增设备注册表：`device_id / brand / room / category / capabilities / state / adapter`。
+- [x] 为现有 Mock Adapter 补充设备目录样例，保持默认演示无需真实硬件。
+- [x] 执行层在动作下发前检查目标设备是否存在、域匹配且支持对应能力。
+- [x] 补充测试：未知设备、能力不支持、设备离线、检查点恢复与错误短路（`test_v15_registry_checkpoint.py`）。
+- [ ] 注册表与数据库 `devices` 表双向同步；设备在线状态与 `last_seen` 字段留待后续版本。
 
 ## 2. Adapter 接口细化
 
